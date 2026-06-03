@@ -1,0 +1,1003 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>PATTERN RETRIEVAL — Hopfield Visualizer</title>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=VT323&family=Share+Tech+Mono&display=swap');
+
+  :root {
+    --phosphor: #39ff14;
+    --phosphor-dim: #1a7a08;
+    --phosphor-ghost: #0a3d04;
+    --bg: #040803;
+    --amber: #ffb000;
+    --cyan: #00e5ff;
+    --red: #ff4444;
+    --grid-line: rgba(57,255,20,0.06);
+    --cell-size: 22px;
+    --glow: 0 0 8px rgba(57,255,20,0.9), 0 0 20px rgba(57,255,20,0.4);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    width: 100%; height: 100%;
+    background: var(--bg);
+    color: var(--phosphor);
+    font-family: 'Share Tech Mono', monospace;
+    overflow-x: hidden;
+  }
+
+  /* CRT scanlines */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background: repeating-linear-gradient(0deg, transparent, transparent 2px, rgba(0,0,0,0.12) 2px, rgba(0,0,0,0.12) 4px);
+    pointer-events: none;
+    z-index: 9000;
+  }
+
+  /* Vignette */
+  body::after {
+    content: '';
+    position: fixed; inset: 0;
+    background: radial-gradient(ellipse at center, transparent 40%, rgba(0,0,0,0.75) 100%);
+    pointer-events: none;
+    z-index: 8999;
+  }
+
+  /* Grid bg */
+  .bg-grid {
+    position: fixed; inset: 0;
+    background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+    background-size: 28px 28px;
+    z-index: 0;
+  }
+
+  .app {
+    position: relative;
+    z-index: 1;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 40px 20px 80px;
+  }
+
+  /* Header */
+  header {
+    text-align: center;
+    margin-bottom: 40px;
+  }
+
+  .logo {
+    font-family: 'VT323', monospace;
+    font-size: clamp(36px, 8vw, 72px);
+    line-height: 1;
+    color: var(--phosphor);
+    text-shadow: var(--glow), 0 0 60px rgba(57,255,20,0.15);
+    letter-spacing: 0.08em;
+    animation: flicker 9s infinite;
+  }
+
+  .logo span { color: var(--amber); text-shadow: 0 0 10px rgba(255,176,0,0.8); }
+
+  @keyframes flicker {
+    0%,94%,96%,100% { opacity: 1; }
+    95% { opacity: 0.82; }
+    95.5% { opacity: 1; }
+    95.8% { opacity: 0.9; }
+  }
+
+  .tagline {
+    font-size: 11px;
+    letter-spacing: 0.3em;
+    color: var(--phosphor-dim);
+    margin-top: 8px;
+    text-transform: uppercase;
+  }
+
+  /* Main layout */
+  .main {
+    display: flex;
+    gap: 32px;
+    align-items: flex-start;
+    flex-wrap: wrap;
+    justify-content: center;
+    width: 100%;
+    max-width: 1100px;
+  }
+
+  /* Canvas area */
+  .canvas-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 12px;
+  }
+
+  .canvas-label {
+    font-size: 10px;
+    letter-spacing: 0.25em;
+    color: var(--phosphor-dim);
+    text-transform: uppercase;
+    align-self: flex-start;
+  }
+
+  #grid-canvas {
+    display: grid;
+    grid-template-columns: repeat(25, var(--cell-size));
+    grid-template-rows: repeat(15, var(--cell-size));
+    gap: 1px;
+    background: var(--phosphor-ghost);
+    border: 1px solid var(--phosphor-ghost);
+    cursor: crosshair;
+    user-select: none;
+    position: relative;
+  }
+
+  .cell {
+    width: var(--cell-size);
+    height: var(--cell-size);
+    background: var(--bg);
+    transition: background 0.04s ease, box-shadow 0.04s ease;
+    position: relative;
+  }
+
+  .cell.on {
+    background: var(--phosphor);
+    box-shadow: var(--glow);
+  }
+
+  .cell.flipping {
+    animation: cellflip 0.12s ease;
+  }
+
+  @keyframes cellflip {
+    0% { opacity: 1; filter: brightness(2); }
+    40% { opacity: 0.5; }
+    100% { opacity: 1; filter: brightness(1); }
+  }
+
+  /* Controls panel */
+  .panel {
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+    min-width: 220px;
+    max-width: 260px;
+  }
+
+  .panel-section {
+    border: 1px solid var(--phosphor-ghost);
+    padding: 16px;
+    background: rgba(57,255,20,0.015);
+    position: relative;
+  }
+
+  .panel-section-title {
+    position: absolute;
+    top: -1px;
+    left: 12px;
+    font-size: 9px;
+    letter-spacing: 0.2em;
+    color: var(--phosphor-ghost);
+    background: var(--bg);
+    padding: 0 6px;
+    text-transform: uppercase;
+  }
+
+  .btn {
+    width: 100%;
+    padding: 10px 16px;
+    background: transparent;
+    border: 1px solid var(--phosphor-dim);
+    color: var(--phosphor);
+    font-family: 'Share Tech Mono', monospace;
+    font-size: 12px;
+    letter-spacing: 0.15em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: all 0.15s ease;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+  }
+
+  .btn:hover {
+    border-color: var(--phosphor);
+    background: rgba(57,255,20,0.08);
+    text-shadow: 0 0 8px rgba(57,255,20,0.6);
+    box-shadow: 0 0 12px rgba(57,255,20,0.1);
+  }
+
+  .btn:active { transform: scale(0.98); }
+
+  .btn.primary {
+    border-color: var(--phosphor);
+    color: var(--bg);
+    background: var(--phosphor);
+    text-shadow: none;
+    font-size: 13px;
+  }
+
+  .btn.primary:hover {
+    background: #5fff35;
+    box-shadow: 0 0 20px rgba(57,255,20,0.4);
+  }
+
+  .btn.danger {
+    border-color: var(--red);
+    color: var(--red);
+  }
+
+  .btn.danger:hover {
+    background: rgba(255,68,68,0.08);
+    box-shadow: 0 0 12px rgba(255,68,68,0.15);
+  }
+
+  .btn:disabled {
+    opacity: 0.3;
+    cursor: not-allowed;
+    transform: none;
+  }
+
+  /* Slider */
+  .slider-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    margin-top: 4px;
+  }
+
+  .slider-header {
+    display: flex;
+    justify-content: space-between;
+    font-size: 11px;
+    color: var(--phosphor-dim);
+  }
+
+  .slider-val {
+    color: var(--amber);
+    text-shadow: 0 0 6px rgba(255,176,0,0.4);
+  }
+
+  input[type=range] {
+    -webkit-appearance: none;
+    width: 100%;
+    height: 2px;
+    background: var(--phosphor-ghost);
+    outline: none;
+    cursor: pointer;
+  }
+
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    width: 12px;
+    height: 12px;
+    background: var(--phosphor);
+    box-shadow: 0 0 8px rgba(57,255,20,0.7);
+    cursor: pointer;
+  }
+
+  .slider-labels {
+    display: flex;
+    justify-content: space-between;
+    font-size: 9px;
+    color: var(--phosphor-ghost);
+    letter-spacing: 0.1em;
+  }
+
+  /* Status */
+  .status-bar {
+    border: 1px solid var(--phosphor-ghost);
+    padding: 12px 16px;
+    background: rgba(57,255,20,0.01);
+    font-size: 11px;
+    line-height: 1.8;
+  }
+
+  .status-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+
+  .status-key { color: var(--phosphor-dim); letter-spacing: 0.1em; }
+
+  .status-val {
+    color: var(--phosphor);
+    text-shadow: 0 0 6px rgba(57,255,20,0.4);
+  }
+
+  .status-val.amber {
+    color: var(--amber);
+    text-shadow: 0 0 6px rgba(255,176,0,0.4);
+  }
+
+  .status-val.cyan {
+    color: var(--cyan);
+    text-shadow: 0 0 6px rgba(0,229,255,0.4);
+  }
+
+  .status-val.red {
+    color: var(--red);
+    text-shadow: 0 0 6px rgba(255,68,68,0.4);
+  }
+
+  /* Energy bar */
+  .energy-wrap {
+    margin-top: 6px;
+  }
+
+  .energy-label {
+    font-size: 10px;
+    color: var(--phosphor-dim);
+    margin-bottom: 4px;
+    letter-spacing: 0.1em;
+  }
+
+  .energy-track {
+    height: 4px;
+    background: var(--phosphor-ghost);
+    position: relative;
+    overflow: hidden;
+  }
+
+  .energy-fill {
+    height: 100%;
+    background: var(--phosphor);
+    box-shadow: 0 0 8px rgba(57,255,20,0.6);
+    transition: width 0.1s linear;
+    width: 0%;
+  }
+
+  /* Pass indicator */
+  .passes-wrap {
+    display: flex;
+    gap: 4px;
+    margin-top: 8px;
+  }
+
+  .pass-dot {
+    flex: 1;
+    height: 4px;
+    background: var(--phosphor-ghost);
+    transition: background 0.2s ease, box-shadow 0.2s ease;
+  }
+
+  .pass-dot.done {
+    background: var(--phosphor);
+    box-shadow: 0 0 6px rgba(57,255,20,0.5);
+  }
+
+  .pass-dot.active {
+    background: var(--amber);
+    box-shadow: 0 0 6px rgba(255,176,0,0.6);
+    animation: pulse 0.5s ease infinite alternate;
+  }
+
+  @keyframes pulse { from { opacity: 0.6; } to { opacity: 1; } }
+
+  /* Instructions */
+  .instructions {
+    font-size: 11px;
+    color: var(--phosphor-dim);
+    line-height: 1.7;
+    border-top: 1px solid var(--phosphor-ghost);
+    padding-top: 12px;
+    margin-top: 4px;
+  }
+
+  .instructions p + p { margin-top: 6px; }
+
+  /* Footer */
+  footer {
+    margin-top: 48px;
+    font-size: 10px;
+    letter-spacing: 0.2em;
+    color: var(--phosphor-ghost);
+    text-align: center;
+  }
+
+  footer a { color: var(--phosphor-dim); text-decoration: none; }
+  footer a:hover { color: var(--phosphor); }
+
+  /* Recalled overlay flash */
+  .recalled-flash {
+    position: absolute;
+    inset: 0;
+    background: rgba(57,255,20,0.08);
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+  }
+
+  .recalled-flash.show { opacity: 1; }
+
+  @media (max-width: 600px) {
+    :root { --cell-size: 14px; }
+    .panel { min-width: 100%; max-width: 100%; }
+    .main { gap: 20px; }
+  }
+</style>
+</head>
+<body>
+<div class="bg-grid"></div>
+<div class="app">
+
+  <header>
+    <div class="logo">PATTERN <span>RETRIEVAL</span></div>
+    <div class="tagline">Hopfield Network Visualizer — Draw. Corrupt. Recall.</div>
+  </header>
+
+  <div class="main">
+
+    <div class="canvas-wrap">
+      <div class="canvas-label">// draw your pattern</div>
+      <div id="grid-canvas">
+        <div class="recalled-flash" id="recalled-flash"></div>
+      </div>
+    </div>
+
+    <div class="panel">
+
+      <div class="panel-section">
+        <div class="panel-section-title">ACTIONS</div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:8px;">
+          <button class="btn" id="btn-audio-init" style="border-color: var(--amber); color: var(--amber);">⏵ Boot Audio System</button>
+          <hr style="border: 0; border-top: 1px dashed var(--phosphor-ghost); margin: 4px 0;">
+          
+          <button class="btn primary" id="btn-store">⬡ Store Pattern</button>
+          <button class="btn" id="btn-corrupt" disabled>⚡ Corrupt</button>
+          <button class="btn" id="btn-recall" disabled>↺ Recall</button>
+          <button class="btn danger" id="btn-clear">✕ Clear</button>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-section-title">CORRUPTION</div>
+        <div class="slider-wrap" style="margin-top:8px;">
+          <div class="slider-header">
+            <span>Noise Level</span>
+            <span class="slider-val" id="corruption-val">40%</span>
+          </div>
+          <input type="range" id="corruption-slider" min="10" max="90" value="40">
+          <div class="slider-labels">
+            <span>WHISPER</span>
+            <span>SHATTER</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel-section">
+        <div class="panel-section-title">RECALL SPEED</div>
+        <div class="slider-wrap" style="margin-top:8px;">
+          <div class="slider-header">
+            <span>Duration Mod</span>
+            <span class="slider-val" id="speed-val">1.0x</span>
+          </div>
+          <input type="range" id="speed-slider" min="5" max="25" value="10" step="1">
+          <div class="slider-labels">
+            <span>MIN (5s)</span>
+            <span>SLOW (25s)</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="status-bar">
+        <div class="status-row">
+          <span class="status-key">STATE</span>
+          <span class="status-val" id="status-state">IDLE</span>
+        </div>
+        <div class="status-row">
+          <span class="status-key">CELLS ON</span>
+          <span class="status-val amber" id="status-cells">0 / 375</span>
+        </div>
+        <div class="status-row">
+          <span class="status-key">STABILIZATION</span>
+          <span class="status-val cyan" id="status-pass">0%</span>
+        </div>
+        <div class="energy-wrap">
+          <div class="energy-label">CONVERGENCE</div>
+          <div class="energy-track">
+            <div class="energy-fill" id="energy-fill"></div>
+          </div>
+        </div>
+        <div class="passes-wrap" id="passes-wrap">
+          </div>
+      </div>
+
+      <div class="instructions">
+        <p>1. Tap 'Boot Audio System' to spin up the synth soundtrack.</p>
+        <p>2. Draw anything on the grid matrix.</p>
+        <p>3. Store, corrupt, and recall your memory sequences.</p>
+      </div>
+
+    </div>
+  </div>
+
+  <footer>
+    PATTERN RETRIEVAL &nbsp;/&nbsp; adamilenich &nbsp;/&nbsp;
+    <a href="https://patternretrieval.app" target="_blank">patternretrieval.app ↗</a>
+  </footer>
+
+</div>
+
+<script>
+  const GRID_WIDTH = 25;
+  const GRID_HEIGHT = 15;
+  const TOTAL = GRID_WIDTH * GRID_HEIGHT; 
+  const TOTAL_MICRO_STEPS = TOTAL * 4; 
+  const LAMBDA = 0.35;
+
+  // Audio System Engine State
+  let audioCtx = null;
+  let sequencerInterval = null;
+  let musicGainNode = null;
+  let currentMusicStep = 0;
+
+  const sequences = [
+    110.00, 110.00, 130.81, 110.00, 146.83, 146.83, 130.81, 164.81,
+    110.00, 110.00, 130.81, 110.00, 196.00, 196.00, 164.81, 130.81,
+    98.00,  98.00,  116.54, 98.00,  130.81, 130.81, 116.54, 146.83,
+    87.31,  87.31,  110.00, 87.31,  130.81, 146.83, 130.81, 110.00
+  ];
+
+  function globalAudioStart() {
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      startThemeSongSequencer();
+    } else if (audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+  }
+
+  function startThemeSongSequencer() {
+    try {
+      musicGainNode = audioCtx.createGain();
+      musicGainNode.gain.setValueAtTime(0, audioCtx.currentTime);
+      musicGainNode.gain.linearRampToValueAtTime(0.20, audioCtx.currentTime + 1.5);
+      musicGainNode.connect(audioCtx.destination);
+
+      const stepTimeMs = 140; 
+      sequencerInterval = setInterval(() => {
+        if (!audioCtx || audioCtx.state === 'suspended') return;
+        const freq = sequences[currentMusicStep % sequences.length];
+        const now = audioCtx.currentTime;
+
+        const bassOsc = audioCtx.createOscillator();
+        const bassGain = audioCtx.createGain();
+        bassOsc.type = 'sawtooth';
+        bassOsc.frequency.setValueAtTime(freq / 2, now); 
+
+        bassGain.gain.setValueAtTime(0.5, now);
+        bassGain.gain.exponentialRampToValueAtTime(0.005, now + 0.25);
+
+        const filter = audioCtx.createBiquadFilter();
+        filter.type = 'lowpass';
+        filter.frequency.setValueAtTime(320, now);
+
+        bassOsc.connect(filter);
+        filter.connect(bassGain);
+        bassGain.connect(musicGainNode);
+        bassOsc.start(now);
+        bassOsc.stop(now + 0.26);
+
+        if (currentMusicStep % 4 === 0) {
+          const leadOsc = audioCtx.createOscillator();
+          const leadGain = audioCtx.createGain();
+          leadOsc.type = 'triangle';
+          leadOsc.frequency.setValueAtTime(freq * 2, now);
+          leadGain.gain.setValueAtTime(0.25, now);
+          leadGain.gain.exponentialRampToValueAtTime(0.001, now + 0.12);
+          leadOsc.connect(leadGain);
+          leadGain.connect(musicGainNode);
+          leadOsc.start(now);
+          leadOsc.stop(now + 0.14);
+        }
+        currentMusicStep++;
+      }, stepTimeMs);
+    } catch(e) {
+      console.warn("Theme song initialization failed:", e);
+    }
+  }
+
+  function playBlipSound(freq = 800, type = 'square', duration = 0.015, volume = 0.015) {
+    if (!audioCtx || audioCtx.state === 'suspended') return;
+    try {
+      const osc = audioCtx.createOscillator();
+      const gainNode = audioCtx.createGain();
+      osc.type = type;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+      gainNode.gain.setValueAtTime(volume, audioCtx.currentTime);
+      gainNode.gain.exponentialRampToValueAtTime(0.00001, audioCtx.currentTime + duration);
+      osc.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+      osc.start();
+      osc.stop(audioCtx.currentTime + duration);
+    } catch(e) {}
+  }
+
+  function playCorruptionSound() {
+    if (!audioCtx || audioCtx.state === 'suspended') return;
+    try {
+      const bufferSize = audioCtx.sampleRate * 0.15;
+      const buffer = audioCtx.createBuffer(1, bufferSize, audioCtx.sampleRate);
+      const data = buffer.getChannelData(0);
+      for (let i = 0; i < bufferSize; i++) data[i] = Math.random() * 2 - 1;
+      const noise = audioCtx.createBufferSource();
+      noise.buffer = buffer;
+      const filter = audioCtx.createBiquadFilter();
+      filter.type = 'bandpass';
+      filter.frequency.setValueAtTime(400, audioCtx.currentTime);
+      const gain = audioCtx.createGain();
+      gain.gain.setValueAtTime(0.12, audioCtx.currentTime);
+      gain.gain.linearRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+      noise.connect(filter);
+      filter.connect(gain);
+      gain.connect(audioCtx.destination);
+      noise.start();
+    } catch(e) {}
+  }
+
+  function playChimeSound(success = true) {
+    if (!audioCtx || audioCtx.state === 'suspended') return;
+    try {
+      const now = audioCtx.currentTime;
+      const osc1 = audioCtx.createOscillator();
+      const osc2 = audioCtx.createOscillator();
+      const gainNode = audioCtx.createGain();
+      osc1.type = 'sine';
+      osc2.type = 'triangle';
+      const baseFreq = success ? 587.33 : 220; 
+      osc1.frequency.setValueAtTime(baseFreq, now);
+      osc2.frequency.setValueAtTime(baseFreq * 1.5, now);
+      gainNode.gain.setValueAtTime(0.06, now);
+      gainNode.gain.exponentialRampToValueAtTime(0.00001, now + 0.4);
+      osc1.connect(gainNode);
+      osc2.connect(gainNode);
+      gainNode.connect(audioCtx.destination);
+      osc1.start();
+      osc2.start();
+      osc1.stop(now + 0.4);
+      osc2.stop(now + 0.4);
+    } catch(e) {}
+  }
+
+  // State Context
+  let cells = new Array(TOTAL).fill(-1);
+  let storedPattern = null;
+  let weights = null;
+  let isDrawing = false;
+  let drawValue = 1;
+  let appState = 'idle'; 
+  let currentMicroStep = 0;
+  let recallTimer = null;
+  let updateOrder = [];
+
+  // DOM
+  const gridEl = document.getElementById('grid-canvas');
+  const btnStore = document.getElementById('btn-store');
+  const btnCorrupt = document.getElementById('btn-corrupt');
+  const btnRecall = document.getElementById('btn-recall');
+  const btnClear = document.getElementById('btn-clear');
+  const corruptionSlider = document.getElementById('corruption-slider');
+  const corruptionVal = document.getElementById('corruption-val');
+  const speedSlider = document.getElementById('speed-slider');
+  const speedVal = document.getElementById('speed-val');
+  const statusState = document.getElementById('status-state');
+  const statusCells = document.getElementById('status-cells');
+  const statusPass = document.getElementById('status-pass');
+  const energyFill = document.getElementById('energy-fill');
+  const passesWrap = document.getElementById('passes-wrap');
+  const recalledFlash = document.getElementById('recalled-flash');
+
+  // Build grid
+  for (let i = 0; i < TOTAL; i++) {
+    const cell = document.createElement('div');
+    cell.className = 'cell';
+    cell.dataset.i = i;
+    gridEl.appendChild(cell);
+  }
+
+  // Build progress blocks
+  for (let i = 0; i < 10; i++) {
+    const dot = document.createElement('div');
+    dot.className = 'pass-dot';
+    dot.id = `pass-${i}`;
+    passesWrap.appendChild(dot);
+  }
+
+  function getCellEls() { return gridEl.querySelectorAll('.cell'); }
+
+  function renderCells() {
+    const els = getCellEls();
+    const on = cells.filter(v => v === 1).length;
+    statusCells.textContent = `${on} / ${TOTAL}`;
+    els.forEach((el, i) => {
+      const isOn = cells[i] === 1;
+      el.classList.toggle('on', isOn);
+    });
+  }
+
+  function setAppState(s) {
+    appState = s;
+    const labels = { idle: 'IDLE', stored: 'STORED', corrupted: 'CORRUPTED', recalling: 'RECALLING', recalled: 'RECALLED' };
+    const colors = { idle: '', stored: 'cyan', corrupted: 'red', recalling: 'amber', recalled: '' };
+    statusState.textContent = labels[s] || s.toUpperCase();
+    statusState.className = 'status-val ' + (colors[s] || '');
+    btnStore.disabled = s === 'recalling';
+    btnCorrupt.disabled = s === 'idle' || s === 'corrupted' || s === 'recalling';
+    btnRecall.disabled = s !== 'corrupted';
+    btnClear.disabled = s === 'recalling';
+  }
+
+  function updateProgressBars(step) {
+    const pct = step / TOTAL_MICRO_STEPS;
+    const pctInt = Math.round(pct * 100);
+    statusPass.textContent = `${pctInt}%`;
+    energyFill.style.width = pctInt + '%';
+    const activeDotIdx = Math.floor(pct * 10);
+    for (let i = 0; i < 10; i++) {
+      const dot = document.getElementById(`pass-${i}`);
+      if (i < activeDotIdx) {
+        dot.className = 'pass-dot done';
+      } else if (i === activeDotIdx && step < TOTAL_MICRO_STEPS) {
+        dot.className = 'pass-dot active';
+      } else {
+        dot.className = 'pass-dot';
+      }
+    }
+  }
+
+  function trainWeights(pattern) {
+    const W = new Float32Array(TOTAL * TOTAL);
+    for (let i = 0; i < TOTAL; i++) {
+      for (let j = 0; j < TOTAL; j++) {
+        if (i !== j) W[i * TOTAL + j] = pattern[i] * pattern[j] / TOTAL;
+      }
+    }
+    return W;
+  }
+
+  // Store Pattern
+  btnStore.addEventListener('click', () => {
+    const on = cells.filter(v => v === 1).length;
+    if (on < 4) { 
+      flashStatus('DRAW SOMETHING FIRST'); 
+      playChimeSound(false);
+      return; 
+    }
+    storedPattern = new Int8Array(cells);
+    weights = trainWeights(storedPattern);
+    setAppState('stored');
+    updateProgressBars(0);
+    playChimeSound(true);
+  });
+
+  // Corrupt Pattern (Localized Character Particle Drift Scrambling)
+  btnCorrupt.addEventListener('click', () => {
+    if (!storedPattern) return;
+    const intensity = parseInt(corruptionSlider.value) / 100;
+    
+    cells.fill(-1);
+
+    const activeIndices = [];
+    for (let i = 0; i < TOTAL; i++) {
+      if (storedPattern[i] === 1) activeIndices.push(i);
+    }
+
+    activeIndices.forEach(idx => {
+      const originalCol = idx % GRID_WIDTH;
+      const originalRow = Math.floor(idx / GRID_WIDTH);
+
+      if (Math.random() < intensity) {
+        const maxOffset = 2;
+        const driftColOffset = Math.floor(Math.random() * (maxOffset * 2 + 1)) - maxOffset;
+        const driftRowOffset = Math.floor(Math.random() * (maxOffset * 2 + 1)) - maxOffset;
+
+        let targetCol = originalCol + driftColOffset;
+        let targetRow = originalRow + driftRowOffset;
+
+        targetCol = Math.max(0, Math.min(GRID_WIDTH - 1, targetCol));
+        targetRow = Math.max(0, Math.min(GRID_HEIGHT - 1, targetRow));
+
+        const distortedIndex = targetRow * GRID_WIDTH + targetCol;
+        cells[distortedIndex] = 1;
+      } else {
+        cells[idx] = 1;
+      }
+    });
+
+    renderCells();
+    setAppState('corrupted');
+    updateProgressBars(0);
+    playCorruptionSound();
+  });
+
+  // Initiate Async Recall Loop
+  btnRecall.addEventListener('click', () => {
+    if (!weights) return;
+    setAppState('recalling');
+    currentMicroStep = 0;
+    updateOrder = [];
+    for (let sweep = 0; sweep < 4; sweep++) {
+      const singleSweep = Array.from({length: TOTAL}, (_, i) => i).sort(() => Math.random() - 0.5);
+      updateOrder = updateOrder.concat(singleSweep);
+    }
+    runMicroRecallStep();
+  });
+
+  function runMicroRecallStep() {
+    if (currentMicroStep >= TOTAL_MICRO_STEPS) {
+      setAppState('recalled');
+      updateProgressBars(TOTAL_MICRO_STEPS);
+      recalledFlash.classList.add('show');
+      playChimeSound(true);
+      setTimeout(() => recalledFlash.classList.remove('show'), 500);
+      return;
+    }
+
+    const totalTargetDurationMs = parseInt(speedSlider.value) * 1000;
+    const individualDelay = totalTargetDurationMs / TOTAL_MICRO_STEPS;
+
+    recallTimer = setTimeout(() => {
+      const targetCellIndex = updateOrder[currentMicroStep];
+      let sum = LAMBDA;
+      for (let j = 0; j < TOTAL; j++) {
+        sum += weights[targetCellIndex * TOTAL + j] * cells[j];
+      }
+      const nextState = sum >= 0 ? 1 : -1;
+
+      if (cells[targetCellIndex] !== nextState) {
+        cells[targetCellIndex] = nextState;
+        const els = getCellEls();
+        const cellEl = els[targetCellIndex];
+        cellEl.classList.toggle('on', nextState === 1);
+        cellEl.classList.add('flipping');
+        setTimeout(() => cellEl.classList.remove('flipping'), 120);
+        const pitch = nextState === 1 ? 950 : 600;
+        playBlipSound(pitch, 'square', 0.012, 0.012);
+        const on = cells.filter(v => v === 1).length;
+        statusCells.textContent = `${on} / ${TOTAL}`;
+      }
+
+      currentMicroStep++;
+      if (currentMicroStep % 4 === 0 || currentMicroStep === TOTAL_MICRO_STEPS) {
+        updateProgressBars(currentMicroStep);
+      }
+      runMicroRecallStep();
+    }, individualDelay);
+  }
+
+  // Clear
+  btnClear.addEventListener('click', () => {
+    if (recallTimer) clearTimeout(recallTimer);
+    cells = new Array(TOTAL).fill(-1);
+    storedPattern = null;
+    weights = null;
+    renderCells();
+    setAppState('idle');
+    updateProgressBars(0);
+    playBlipSound(300, 'triangle', 0.08, 0.03);
+  });
+
+  corruptionSlider.addEventListener('input', () => {
+    corruptionVal.textContent = corruptionSlider.value + '%';
+  });
+
+  speedSlider.addEventListener('input', () => {
+    const val = parseInt(speedSlider.value);
+    speedVal.textContent = (val / 10).toFixed(1) + 'x';
+  });
+
+  function setCell(i, val) {
+    if (i < 0 || i >= TOTAL) return;
+    if (cells[i] === val) return;
+    cells[i] = val;
+    const el = getCellEls()[i];
+    el.classList.toggle('on', val === 1);
+    playBlipSound(1200, 'sine', 0.008, 0.008);
+    const on = cells.filter(v => v === 1).length;
+    statusCells.textContent = `${on} / ${TOTAL}`;
+  }
+
+  function getCellIndex(e) {
+    const rect = gridEl.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    const x = clientX - rect.left;
+    const y = clientY - rect.top;
+    const cellW = rect.width / GRID_WIDTH;   
+    const cellH = rect.height / GRID_HEIGHT; 
+    const col = Math.floor(x / cellW);
+    const row = Math.floor(y / cellH);
+    if (col < 0 || col >= GRID_WIDTH || row < 0 || row >= GRID_HEIGHT) return -1;
+    return row * GRID_WIDTH + col;
+  }
+
+  // --- REPLACE WITH THIS FORCE-START OVERRIDE ---
+  const btnAudioInit = document.getElementById('btn-audio-init');
+  btnAudioInit.addEventListener('click', (e) => {
+    e.stopPropagation(); // Prevents interaction clashing
+    
+    // Force initialize hardware audio context safely on explicit click
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    
+    // Explicitly revive state thread if the browser auto-suspended it
+    audioCtx.resume().then(() => {
+      startThemeSongSequencer();
+      btnAudioInit.style.display = 'none'; // Clear button on total success
+    }).catch(err => {
+      console.warn("Audio hardware bypass failed:", err);
+      // Fallback fallback execution
+      startThemeSongSequencer();
+      btnAudioInit.style.display = 'none';
+    });
+  });
+
+  // Universal window touch fallbacks to unblock context rules safely
+  function emergencyResume() {
+    if (audioCtx && audioCtx.state === 'suspended') {
+      audioCtx.resume();
+    }
+  }
+  window.addEventListener('click', emergencyResume);
+  window.addEventListener('touchstart', emergencyResume);
+
+  gridEl.addEventListener('mousedown', e => {
+    if (appState === 'recalling') return;
+    isDrawing = true;
+    const i = getCellIndex(e);
+    if (i >= 0) {
+      drawValue = cells[i] === 1 ? -1 : 1;
+      setCell(i, drawValue);
+    }
+  });
+
+  gridEl.addEventListener('mousemove', e => {
+    if (!isDrawing || appState === 'recalling') return;
+    const i = getCellIndex(e);
+    if (i >= 0) setCell(i, drawValue);
+  });
+
+  document.addEventListener('mouseup', () => { isDrawing = false; });
+
+  gridEl.addEventListener('touchstart', e => {
+    e.preventDefault();
+    if (appState === 'recalling') return;
+    isDrawing = true;
+    const i = getCellIndex(e);
+    if (i >= 0) {
+      drawValue = cells[i] === 1 ? -1 : 1;
+      setCell(i, drawValue);
+    }
+  }, { passive: false });
+
+  gridEl.addEventListener('touchmove', e => {
+    e.preventDefault();
+    if (!isDrawing || appState === 'recalling') return;
+    const i = getCellIndex(e);
+    if (i >= 0) setCell(i, drawValue);
+  }, { passive: false });
+
+  document.addEventListener('touchend', () => { isDrawing = false; });
+
+  function flashStatus(msg) {
+    const orig = statusState.textContent;
+    statusState.textContent = msg;
+    setTimeout(() => { statusState.textContent = orig; }, 1200);
+  }
+
+  setAppState('idle');
+  renderCells();
+  speedVal.textContent = (parseInt(speedSlider.value) / 10).toFixed(1) + 'x';
+</script>
+</body>
+</html>
